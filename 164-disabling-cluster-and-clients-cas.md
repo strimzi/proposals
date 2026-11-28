@@ -79,8 +79,9 @@ When a CA is set to `type: none`:
 
 * The CA will not exist and will not be created.
 * No certificates will be issued by it.
-* All existing Secrets with the CA and with the certificates issued by it will be deleted.
+* All existing Cluster Operator-managed Secrets with the CA and with the certificates issued by it will be deleted.
 * The certificates will not be used anywhere.
+* Existing `KafkaUser` certificate Secrets will be retained as described in the User Operator section.
 
 ### API Changes
 
@@ -147,6 +148,7 @@ In that case, the cert-manager `Certificate` resources created by Strimzi for th
 The `CertManagerCaProvider` is not used anymore once the type is changed to `none`, so it cannot clean them up.
 The `NoneCaProvider` therefore has to do it.
 When the cert-manager `Certificate` API is available in the Kubernetes cluster, it will check whether any `Certificate` resources issued by the disabled CA exist and delete them.
+It will also delete the related Certificate Secrets.
 
 The Secrets will be deleted regardless of how they were created.
 This includes the CAs provided by the user (`generateCertificateAuthority: false`) and the CAs without the owner reference (`generateSecretOwnerReference: false`).
@@ -157,7 +159,6 @@ The `<cluster-name>-trust-bundle` Secret will contain only the certificates of t
 When both CAs are disabled, it will be deleted as well.
 
 Deleting the CA is not reversible.
-When the user changes the type from `none` back to `strimzi`, the Cluster Operator will generate a brand new CA in the same way it does for a new Kafka cluster.
 
 ### Deleting the End-Entity Certificates
 
@@ -231,8 +232,15 @@ They can set `.spec.clusterCa.type` to `none` as part of this procedure.
 Clusters that already have TLS encryption disabled and use custom certificates on all listeners can disable the Cluster CA without any downtime.
 This might trigger a rolling update of the Kafka nodes and of the other components.
 
-Enabling a previously disabled CA creates a new CA.
+Enabling a previously disabled CA will by default create a new CA.
 All clients that trusted the old CA will have to be updated to trust the new one.
+
+Alternatively, users can restore and reuse the old CAs by:
+
+* Using the same cert-manager (Cluster)Issuer
+* Restoring the old CA secrets from backup
+
+Strimzi will provide now special tooling for restoring the CAs.
 
 ### Testing Strategy
 
