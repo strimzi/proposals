@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1048" height="336" viewBox="0 0 1048 336" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <title>Rolling update with a post-restart delay</title>
+  <desc>The KafkaRoller checks availability before restarting a node. When the check passes it restarts the node, waits until the node is ready, waits for the post-restart delay, and then moves on to the next node. When the check fails it backs off and retries, and the rolling update fails once no attempts are left.</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#4b5563"/>
+    </marker>
+  </defs>
+
+  <rect width="1048" height="336" fill="#ffffff"/>
+
+  <g stroke="#4b5563" stroke-width="1.6" fill="none" marker-end="url(#arrow)">
+    <path d="M 192 56 H 221"/>
+    <path d="M 408 56 H 449"/>
+    <path d="M 638 56 H 675"/>
+    <path d="M 864 56 H 901"/>
+    <path d="M 316 102 V 143"/>
+    <path d="M 316 204 V 243"/>
+    <path d="M 402 286 H 449"/>
+    <path d="M 230 286 H 108 V 87"/>
+  </g>
+
+  <g font-size="13" text-anchor="middle">
+    <g>
+      <rect x="24" y="28" width="168" height="56" rx="6" fill="#e8eef5" stroke="#4a6fa5" stroke-width="1.5"/>
+      <text x="108" y="61" fill="#1f3353">Node needs a restart</text>
+    </g>
+
+    <g>
+      <polygon points="316,10 408,56 316,102 224,56" fill="#ece8f6" stroke="#6b4fa8" stroke-width="1.5"/>
+      <text x="316" y="53" fill="#33255c"><tspan x="316">Availability</tspan><tspan x="316" dy="16">check passes?</tspan></text>
+    </g>
+
+    <g>
+      <rect x="452" y="28" width="186" height="56" rx="6" fill="#e6f4ea" stroke="#2f7d4f" stroke-width="1.5"/>
+      <text x="545" y="53" fill="#1d4a30"><tspan x="545">Restart the node and</tspan><tspan x="545" dy="16">wait until it is ready</tspan></text>
+    </g>
+
+    <g>
+      <rect x="678" y="28" width="186" height="56" rx="6" fill="#fff3e0" stroke="#e08a2e" stroke-width="2"/>
+      <text x="771" y="53" fill="#7a4a06"><tspan x="771"><tspan font-weight="700">New:</tspan> wait for the</tspan><tspan x="771" dy="16">post-restart delay</tspan></text>
+    </g>
+
+    <g>
+      <rect x="904" y="28" width="120" height="56" rx="6" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.5"/>
+      <text x="964" y="61" fill="#374151">Next node</text>
+    </g>
+
+    <g>
+      <rect x="223" y="146" width="186" height="58" rx="6" fill="#eef1f4" stroke="#6b7a8f" stroke-width="1.5"/>
+      <text x="316" y="172" fill="#33414f"><tspan x="316">Back off and retry,</tspan><tspan x="316" dy="16">as today (10 attempts)</tspan></text>
+    </g>
+
+    <g>
+      <polygon points="316,246 402,286 316,326 230,286" fill="#ece8f6" stroke="#6b4fa8" stroke-width="1.5"/>
+      <text x="316" y="291" fill="#33255c">Attempts left?</text>
+    </g>
+
+    <g>
+      <rect x="452" y="258" width="186" height="56" rx="6" fill="#fdecea" stroke="#c0392b" stroke-width="1.5"/>
+      <text x="545" y="283" fill="#8c2419"><tspan x="545">Rolling update fails,</tspan><tspan x="545" dy="16">as today</tspan></text>
+    </g>
+  </g>
+
+  <g font-size="12" fill="#4b5563">
+    <text x="428" y="46" text-anchor="middle">yes</text>
+    <text x="326" y="128">no</text>
+    <text x="425" y="276" text-anchor="middle">no</text>
+    <text x="172" y="276" text-anchor="middle">yes</text>
+  </g>
+</svg>
