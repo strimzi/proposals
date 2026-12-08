@@ -57,20 +57,19 @@ The delay also follows the last restart of a rolling update.
 So a restart in the next reconciliation, for example when the Strimzi Drain Cleaner annotates another pod, comes at least one delay after the previous node became ready.
 No state is kept between nodes or reconciliations, so a wait in progress is lost if the Cluster Operator restarts.
 
-A fixed delay does not cover a node that takes longer than the delay to rejoin the in-sync replicas.
-The availability check for the next node then fails, and the `KafkaRoller` retries it with the existing backoff.
-The node is restarted at the first retry after the previous node rejoins, or the rolling update fails if all retries fail.
-Handling this properly needs the `KafkaRoller` to consider the cluster as a whole, which is part of the planned `KafkaRoller` redesign.
+The delay starts when the restarted pod becomes ready, not when the node is back in the in-sync replicas, so it does not cover a restarted node A that rejoins after the delay has ended.
+In that case, if the next node B shares partitions with A, the availability check for B fails until A rejoins, and B is restarted at the first retry after A rejoins, with no time for A to settle.
+If A then drops out of the in-sync replicas again while B is down, as in the incident described above, partitions with replicas on both nodes still fall below `min.insync.replicas`.
+Waiting for a set time after a node is back in the in-sync replicas needs the `KafkaRoller` to consider the cluster as a whole, which is part of the planned `KafkaRoller` redesign.
 
 ### Effect on reconciliations
 
-Each restart adds one delay to the rolling update, so a rolling update can run past the end of a maintenance time window.
+Each restarted node adds one delay to the rolling update, so with a 60-second delay, a rolling update of 6 nodes takes about 6 minutes longer.
 
 The wait blocks the cluster's `KafkaRoller` thread, as waiting for pod readiness already does.
-This thread is not a Vert.x thread, and since the `KafkaRoller` queues all nodes on it, blocking is what stops the next node from starting during the wait.
+This thread is not a Vert.x thread, and since the `KafkaRoller` queues all nodes on it, no other node is considered for rolling during the wait.
 The `Kafka` resource stays locked meanwhile, so its other reconciliations are retried later, and other clusters are not affected.
 Pausing reconciliation does not interrupt a wait that has started, as for any step of a rolling update.
-Drain timeouts must allow for one delay per restart, because a drain tool that deletes a pod after its own timeout skips the availability check.
 
 ### Configuration
 
