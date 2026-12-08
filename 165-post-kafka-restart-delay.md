@@ -57,14 +57,21 @@ The delay also follows the last restart of a rolling update.
 So a restart in the next reconciliation, for example when the Strimzi Drain Cleaner annotates another pod, comes at least one delay after the previous node became ready.
 No state is kept between nodes or reconciliations, so a wait in progress is lost if the Cluster Operator restarts.
 
-The delay starts when the restarted pod becomes ready, not when the node is back in the in-sync replicas, so it does not cover a restarted node A that rejoins after the delay has ended.
-In that case, if the next node B shares partitions with A, the availability check for B fails until A rejoins, and B is restarted at the first retry after A rejoins, with no time for A to settle.
-If A then drops out of the in-sync replicas again while B is down, as in the incident described above, partitions with replicas on both nodes still fall below `min.insync.replicas`.
+The delay does not help when a restarted node rejoins the in-sync replicas but drops out again after the delay has ended.
+For two nodes A and B that share partitions:
+
+1. A is restarted, becomes ready, and rejoins the in-sync replicas.
+2. The delay ends, the check for B passes, and B is restarted.
+3. A drops out of the in-sync replicas while B is down, so the partitions they share fall below `min.insync.replicas`.
+
+This happens when A is back in the in-sync replicas but has not settled down yet, as with the slow disk in the incident described above.
+
 Waiting for a set time after a node is back in the in-sync replicas needs the `KafkaRoller` to consider the cluster as a whole, which is part of the planned `KafkaRoller` redesign.
 
 ### Effect on reconciliations
 
-Each restarted node adds one delay to the rolling update, so with a 60-second delay, a rolling update of 6 nodes takes about 6 minutes longer.
+Each restarted node adds one delay to the rolling update.
+For example, with a 60-second delay, a rolling update of 6 nodes takes about 6 minutes longer.
 
 The wait blocks the cluster's `KafkaRoller` thread, as waiting for pod readiness already does.
 This thread is not a Vert.x thread, and since the `KafkaRoller` queues all nodes on it, no other node is considered for rolling during the wait.
