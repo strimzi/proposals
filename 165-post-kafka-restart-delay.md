@@ -44,7 +44,8 @@ The availability check for the next node runs after the wait, as today.
 ![Rolling update with a post-restart delay](./images/165-post-kafka-restart-delay.svg)
 
 The delay applies to every node the `KafkaRoller` restarts: controllers, brokers, and nodes with both roles.
-This covers restarts for upgrades, configuration changes, CA renewals, the `strimzi.io/manual-rolling-update` annotation, and the Strimzi Drain Cleaner, as well as forced restarts of stuck or unresponsive pods.
+Controllers are included because the quorum check is also a point-in-time check: a restarted controller can catch up with the quorum leader and fall behind again while the next controller is down.
+The delay covers restarts for upgrades, configuration changes, CA renewals, the `strimzi.io/manual-rolling-update` annotation, and the Strimzi Drain Cleaner, as well as forced restarts of stuck or unresponsive pods.
 
 The delay is not applied:
 
@@ -88,11 +89,13 @@ Pausing reconciliation does not interrupt a wait that has started, as for any st
 | Value | Milliseconds, default `0` | Milliseconds, unset by default |
 
 The annotation overrides the environment variable, and a value of `0` disables the delay.
-An annotation value that is not a non-negative integer is ignored with a warning.
+An annotation value that is not a non-negative integer is ignored with a warning, and the value of the environment variable is used.
 The annotation is read at the start of each reconciliation, so a change applies from the next reconciliation.
 
 The delay cannot be longer than `STRIMZI_OPERATION_TIMEOUT_MS`, so a mistyped value cannot hold a reconciliation for hours.
-A higher or negative environment variable stops the Cluster Operator from starting, and a higher annotation is capped with a warning.
+An environment variable that is negative or higher than `STRIMZI_OPERATION_TIMEOUT_MS` stops the Cluster Operator from starting, with an error that names the variable and the limit.
+An annotation higher than `STRIMZI_OPERATION_TIMEOUT_MS` is capped with a warning: the delay used is `STRIMZI_OPERATION_TIMEOUT_MS`, not the value of the environment variable.
+Both annotation warnings are in the Cluster Operator log only, and the `Kafka` status is not changed.
 
 The environment variable name was agreed in [strimzi-kafka-operator PR #13212](https://github.com/strimzi/strimzi-kafka-operator/pull/13212), and the annotation uses the same name.
 Both include `KAFKA` because they apply only to Kafka nodes, and use milliseconds like `STRIMZI_OPERATION_TIMEOUT_MS`.
