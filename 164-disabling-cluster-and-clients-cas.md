@@ -148,7 +148,12 @@ In that case, the cert-manager `Certificate` resources created by Strimzi for th
 The `CertManagerCaProvider` is not used anymore once the type is changed to `none`, so it cannot clean them up.
 The `NoneCaProvider` therefore has to do it.
 When the cert-manager `Certificate` API is available in the Kubernetes cluster, it will check whether any `Certificate` resources issued by the disabled CA exist and delete them.
-It will also delete the related Certificate Secrets.
+The cert-manager Certificate Secrets will not be explicitly deleted by Strimzi.
+Depending on the cert-manager configuration, cert-manager might delete them automatically through its own means (e.g. owner reference).
+This corresponds to what the cert-manager integration does today when the certificates are not needed when disabling a component or scaling down the Kafka nodes.
+
+The Secrets with the CA public keys corresponding to the cert-manager (Cluster)Issuer that are provided by the user will not be deleted.
+(Deleting them is actually not possible as we might not know the Secret name once the `type: none` CA is used.)
 
 The Secrets will be deleted regardless of how they were created.
 This includes the CAs provided by the user (`generateCertificateAuthority: false`) and the CAs without the owner reference (`generateSecretOwnerReference: false`).
@@ -240,7 +245,7 @@ Alternatively, users can restore and reuse the old CAs by:
 * Using the same cert-manager (Cluster)Issuer
 * Restoring the old CA secrets from backup
 
-Strimzi will provide now special tooling for restoring the CAs.
+Strimzi will not provide any special tooling for restoring the CAs.
 
 ### Testing Strategy
 
