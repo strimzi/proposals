@@ -74,7 +74,7 @@ With 24 brokers, a 10-minute cap makes the roll take 236 minutes instead of 94.
 
 A short cap costs more checks when catch-up is slow.
 When catch-up takes up to five minutes, a 64-second cap needs 39 attempts instead of 19 and about 40% more checks, 167 instead of 117, but the roll takes 51 minutes instead of 93.
-Each check lists and describes all topics, so a 64-second cap means at most about one such check per waiting pod per minute.
+Most parts of a check, such as pod readiness and the controller quorum, are single requests, but the availability check of a broker that needs a restart lists and describes all topics, so a 64-second cap means at most about one such listing per waiting broker per minute.
 
 The model leaves out the deferral of the active controller and assumes that every pod is refused while any broker is catching up, so its numbers are indicative rather than predictions for a specific cluster.
 
