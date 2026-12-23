@@ -52,8 +52,9 @@ Each attempt above 10 adds one more check and 64 seconds to the total backoff de
 | Maximum attempts | Total backoff delay per pod |
 | --- | --- |
 | `10` (default) | 2.1 minutes |
-| `15` | 7.5 minutes |
-| `20` (maximum) | 12.8 minutes |
+| `20` | 12.8 minutes |
+| `30` | 23.5 minutes |
+| `60` | 55.5 minutes |
 
 The total backoff delay is not one continuous wait.
 The retries of a waiting pod are spread across the roll, between the restarts of other nodes, which block the roller thread.
@@ -64,101 +65,43 @@ If a configurable cap is ever needed, it can be added with 64 seconds as its def
 ### Why the backoff delay is capped at 64 seconds
 
 * 64 seconds is the longest backoff delay `KafkaRoller` uses today, so the default of 10 attempts keeps exactly today's backoff delays.
-* A broker that has become safe to restart waits at most about a minute for its next check.
-* A longer cap does not reduce the number of attempts a roll needs, but it makes the roll longer.
+* Every attempt above 10 adds the same 64 seconds, so users can work out the value from the extra time their brokers need, about 10 more attempts for every 11 minutes.
+  Without a cap, every extra attempt would double the backoff delay: 11 attempts would add about 2 minutes, and 17 attempts would give over 4.5 hours of total backoff delay per pod.
+* A broker that has become safe to restart waits at most about a minute for its next check, which keeps the whole roll short.
 
-To compare caps, I simulated the roller thread during a roll of the reported cluster's nine brokers, using the timings from the reporter's log.
-In each simulated roll, a restart blocks the roller for a random time between 133 and 221 seconds until the pod is ready, and the restarted broker then catches up for a random time of up to 70 seconds, during which the checks of all other pods are refused.
-With today's 10 attempts, none of the simulated rolls completes, as in the incident.
-For each cap, the table shows the smallest maximum number of attempts with which 99 of 100 simulated rolls complete, and the median duration of the whole roll, from the first check until the roller has finished with the last broker:
-
-| Cap | Attempts needed | Duration of the whole roll |
-| --- | --- | --- |
-| None, as today | 17 | 161 minutes |
-| 64 seconds | 18 | 35 minutes |
-| 2 minutes | 17 | 40 minutes |
-| 10 minutes | 17 | 72 minutes |
-
-About the same number of attempts is needed with every cap, because a waiting pod uses its attempts while each broker ahead of it catches up, however long the backoff delays are.
-A longer cap only makes the roller wait longer after a broker has become safe, while the reconciliation keeps holding the lock.
-Without a cap, the late backoff delays grow so long that the roll takes over two and a half hours.
-
-A short cap means more checks when catch-up is slow.
 Most parts of a check, such as pod readiness and the controller quorum, are single requests, but the availability check of a broker that needs a restart lists and describes all topics, so a 64-second cap means at most about one such listing per waiting broker per minute.
-
-The simulation leaves out the deferral of the active controller and assumes that every pod is refused while any broker is catching up, so its numbers are indicative rather than predictions for a specific cluster.
 
 ### Relation to the post-restart delay
 
-[strimzi/proposals#253](https://github.com/strimzi/proposals/pull/253) adds an optional delay after each restarted pod becomes ready, during which the roller thread is blocked and no other pod is checked.
-A delay longer than the catch-up stops the waiting pods from using attempts, so it addresses the reported case directly.
-In the same simulation, with today's 10 attempts:
+[strimzi/proposals#253](https://github.com/strimzi/proposals/pull/253) adds an optional delay after each restarted pod becomes ready, before the roller moves on to the next node.
+The two settings address different problems:
 
-| Post-restart delay | Simulated rolls that complete | Duration of the whole roll |
-| --- | --- | --- |
-| None | 0% | - |
-| 30 seconds | 30% | 33 minutes |
-| 60 seconds | 100% | 36 minutes |
+* More attempts are for clusters whose brokers need more time to catch up after a restart before the next broker can be restarted safely.
+* The post-restart delay is for clusters whose clients are affected by restarts in quick succession, or whose brokers are not yet stable when they rejoin the in-sync replicas.
 
-With a 60-second delay, the roll takes about as long as with 18 attempts and no delay, so for the reported cluster the delay alone is enough.
-
-The two settings still cover different cases, and they can be used together:
-
-* The delay is added after every restart, however long the catch-up takes, so covering the slowest catch-up with the delay alone slows down every roll, while extra attempts are only used when a check is refused.
-* The delay cannot be longer than `STRIMZI_OPERATION_TIMEOUT_MS`, 5 minutes by default, so a longer catch-up uses attempts whatever the delay.
-* Checks refused for reasons other than a catch-up after a restart, and Kafka Admin API errors, use attempts whatever the delay.
-
-For example, when one restart in a roll is followed by a catch-up of up to 10 minutes and the others by up to 70 seconds, the simulation gives:
-
-| Brokers | Post-restart delay | Attempts needed | Duration of the whole roll |
-| --- | --- | --- | --- |
-| 9 | None | 26 | 40 minutes |
-| 9 | 60 seconds | 18 | 41 minutes |
-| 9 | 5 minutes | 13 | 73 minutes |
-| 24 | None | 42 | 99 minutes |
-| 24 | 60 seconds | 20 | 101 minutes |
-| 24 | 5 minutes | 13 | 192 minutes |
-
-A 60-second delay with up to 20 attempts takes about as long as more attempts alone, while the longest delay allowed by default still needs more than 10 attempts and nearly doubles the roll.
-When every catch-up is slow, the delay has to cover most of it, because waiting pods then use attempts during every catch-up.
-With catch-ups of up to 5 minutes, staying within 20 attempts needs a delay of 3 minutes for 9 brokers or 4 minutes for 24 brokers, and the roll takes 15% or 22% longer than with 39 or 89 attempts and no delay.
-
-The deferral of the active controller also uses attempts.
-Nodes with the controller role, including nodes with both roles, are rolled before nodes with only the broker role, and the active controller is deferred each time it is checked while other controllers still need checking. [Roll order](https://github.com/strimzi/strimzi-kafka-operator/blob/9be2b94b6d8d3c78b7b8764b169a8c37b7ef8022/cluster-operator/src/main/java/io/strimzi/operator/cluster/operator/resource/KafkaRoller.java#L246-L259) · [Deferral](https://github.com/strimzi/strimzi-kafka-operator/blob/9be2b94b6d8d3c78b7b8764b169a8c37b7ef8022/cluster-operator/src/main/java/io/strimzi/operator/cluster/operator/resource/KafkaRoller.java#L929-L941)
-With a delay that covers the catch-up, the other controllers pass their first check, so the active controller is checked at most twice.
-When checks are refused, its deferrals use attempts as the refusals do, and when they run out, it is force-rolled early, as in the incident.
-
-So the documentation will recommend the post-restart delay first when rolls fail while restarted brokers catch up, and a higher maximum number of attempts when rolls still fail with the delay.
-
-### Why the maximum is 20 attempts
-
-The maximum is 20 attempts, a total backoff delay per pod of 12.8 minutes:
-
-* In the simulation, 20 attempts cover the reported cluster without a post-restart delay, which needs 18, and with a 60-second delay, one catch-up of up to 10 minutes in a roll of 9 or 24 brokers.
-* If a problem makes every check of a pod fail, such as a replica that never catches up, the reconciliation reports the error after 12.8 minutes of backoff for that pod instead of 2.1 minutes today, plus the restarts of other pods in between, as today.
-* Raising the maximum later is backwards compatible, while lowering it would break users who set a higher value.
-
-Clusters that need more attempts can combine the variable with the post-restart delay, which stops waiting pods from using attempts while a restarted broker catches up.
-The cost of the limit is that clusters where every catch-up is slow need a longer delay, which makes their rolls somewhat longer than more attempts alone would, as shown above.
+They are independent and can be used together.
+While a post-restart delay runs, the roller does not check other pods, so a roll with a delay can use fewer attempts.
 
 ### Configuration
 
 | Environment variable | Default | Allowed values |
 | --- | --- | --- |
-| `STRIMZI_KAFKA_ROLLER_BACKOFF_MAX_ATTEMPTS` | `10` | `1` to `20` |
+| `STRIMZI_KAFKA_ROLLER_BACKOFF_MAX_ATTEMPTS` | `10` | `1` or more |
 
 The value is the total number of checks per pod in one roll, including the first one.
 The variable is optional and takes its default when absent or empty, like the other Cluster Operator variables.
 The setting applies to every Kafka cluster managed by the Cluster Operator and to ordinary, manual and cluster CA key rolls.
 
-The number of attempts a roll needs depends mostly on how many nodes a pod waits behind and how long they take to catch up, so the documentation will give the total backoff delay per pod for a few values and recommend raising the value step by step when rolls fail with `giving up after ... attempts`, rather than setting the maximum.
+The number of attempts a roll needs depends on how many nodes a pod waits behind and how long they take to catch up, which differs between clusters, so the value has no upper limit.
+The documentation will give the total backoff delay per pod for a few values and recommend raising the value step by step when rolls fail with `giving up after ... attempts`.
 
 ### Validation
 
 The Cluster Operator parses and validates the variable once, at startup, in `ClusterOperatorConfig.buildFromMap()`, together with every other Cluster Operator variable.
 Environment variables only change when the pod restarts, so nothing is validated again during reconciliation.
-A new parser accepts integers from 1 to 20 and rejects anything else with an `InvalidConfigurationException` that names the variable, the value and the allowed range.
-Rolls that need more attempts than the maximum still finish across several reconciliations, as they do today.
+The existing `ConfigParameterParser.strictlyPositive(INTEGER)` parser rejects values below 1 and anything that is not an integer with an `InvalidConfigurationException`.
+Like the other numeric Cluster Operator variables, such as `STRIMZI_OPERATION_TIMEOUT_MS`, the variable has no upper limit.
+Rolls that need more attempts than the configured value still finish across several reconciliations, as they do today.
 
 `Main.main()` builds the configuration before it starts the health server, leader election or any reconciliation. [Main](https://github.com/strimzi/strimzi-kafka-operator/blob/9be2b94b6d8d3c78b7b8764b169a8c37b7ef8022/cluster-operator/src/main/java/io/strimzi/operator/cluster/Main.java#L67-L71)
 A rejected value therefore stops the Cluster Operator at startup, and Kubernetes restarts the container with the error in its log.
@@ -173,10 +116,11 @@ There is no overall reconciliation timeout.
 Watch-triggered and periodic reconciliations of the same `Kafka` resource wait 10 seconds for the lock and are then skipped, which increments `strimzi_reconciliations_locked_total`. [Lock handling](https://github.com/strimzi/strimzi-kafka-operator/blob/9be2b94b6d8d3c78b7b8764b169a8c37b7ef8022/cluster-operator/src/main/java/io/strimzi/operator/cluster/operator/assembly/AbstractOperator.java#L364-L388)
 Any change to the `Kafka` resource, including a fix for a bad configuration, is only applied by the first reconciliation after the roll ends.
 
-A larger maximum makes this window longer.
-A pod that keeps being refused can hold the roll, and the lock, for up to its total backoff delay, 12.8 minutes at the maximum instead of 2.1 minutes today, plus the restarts of other pods in between and the readiness waits of up to `STRIMZI_OPERATION_TIMEOUT_MS` that rolls already include.
+A larger value makes this window longer.
+A pod that keeps being refused can hold the roll, and the lock, for up to its total backoff delay, plus the restarts of other pods in between and the readiness waits of up to `STRIMZI_OPERATION_TIMEOUT_MS` that rolls already include.
 The pods back off at the same time, so their backoff delays do not add up.
-Because no backoff delay is longer than 64 seconds, a broker that has become safe to restart waits at most about a minute for its next check, as it does at the end of today's backoff.
+A problem that keeps a pod from being restarted is therefore reported later than today.
+Until then, the roller logs every refused check at `INFO` level with the pod and the reason, and a long reconciliation can be alerted on with the metric from [proposal 145](./145-stuck-reconciliation-alerting.md). [Retry log](https://github.com/strimzi/strimzi-kafka-operator/blob/9be2b94b6d8d3c78b7b8764b169a8c37b7ef8022/cluster-operator/src/main/java/io/strimzi/operator/cluster/operator/resource/KafkaRoller.java#L361-L365)
 Because the setting is operator-wide, this applies to every Kafka cluster managed by the Cluster Operator and to cluster CA key rolls as well as ordinary and manual rolls.
 Each roll has its own lock and its own roller thread, so a long roll of one cluster does not hold the lock or the roller thread of another.
 
@@ -186,8 +130,8 @@ With `1`, the first check is the last one, so a `ForceableProblem` such as an Ad
 The documentation of the variable will include a warning that:
 
 * The reconciliation lock is held for the whole roll, so changes to the `Kafka` resource wait until the roll ends.
-* The post-restart delay should be tried first when rolls fail while restarted brokers catch up, and the value should be raised step by step rather than set to the maximum.
-* Alerts on `strimzi_reconciliations_in_progress_start_time_seconds` from [proposal 145](./145-stuck-reconciliation-alerting.md) need a threshold above the longest expected roll.
+* A higher value means that a problem that keeps a pod from being restarted is reported later, so the value should be raised step by step rather than set much higher than needed.
+* Alerts on `strimzi_reconciliations_in_progress_start_time_seconds` from proposal 145 need a threshold above the longest expected roll.
 * Values below the default weaken the safety behavior described above.
 
 The [lock acquisition warnings](https://github.com/strimzi/strimzi-kafka-operator/blob/9be2b94b6d8d3c78b7b8764b169a8c37b7ef8022/documentation/modules/configuring/con-failed-lock-warnings.adoc) page says that a repeated `Reconciliation is in progress` message with the same reconciliation number might indicate a lock release error and suggests restarting the Cluster Operator.
@@ -195,10 +139,11 @@ During a long roll that message is expected every minute, so the page will menti
 
 ### Implementation
 
-* `BackOff` gets a constructor with a maximum delay, and computes each delay by doubling the previous one and stopping at that maximum.
-  This replaces the power computation for that constructor, so the delays cannot overflow for any number of attempts, and `BackOff.totalDelayMs()` is 767,750 ms for 20 attempts. [BackOff arithmetic](https://github.com/strimzi/strimzi-kafka-operator/blob/9be2b94b6d8d3c78b7b8764b169a8c37b7ef8022/operator-common/src/main/java/io/strimzi/operator/common/BackOff.java#L109-L147)
+* `BackOff` gets a constructor with a maximum delay, and computes each delay by doubling the previous one and stopping at that maximum, so the delays cannot overflow. [BackOff arithmetic](https://github.com/strimzi/strimzi-kafka-operator/blob/9be2b94b6d8d3c78b7b8764b169a8c37b7ef8022/operator-common/src/main/java/io/strimzi/operator/common/BackOff.java#L109-L147)
+  Today `totalDelayMs()` adds up every delay and recomputes each power in a loop, which is fine for 10 attempts but not for a value without an upper limit.
+  For a `BackOff` with a maximum, it adds the delays below the maximum and multiplies the maximum by the number of remaining delays, which stays exact and fits in a `long` for any `int` number of attempts.
   The existing constructors set no maximum, so the backoffs of the Kafka Connect REST API client keep their current delays.
-* `ClusterOperatorConfig` gets a `ConfigParameter<Integer>` for `STRIMZI_KAFKA_ROLLER_BACKOFF_MAX_ATTEMPTS` with default `10` and the new range parser, and a `newKafkaRollerBackOff()` method that returns a fresh `new BackOff(250, 2, maxAttempts, 64_000)` on each call.
+* `ClusterOperatorConfig` gets a `ConfigParameter<Integer>` for `STRIMZI_KAFKA_ROLLER_BACKOFF_MAX_ATTEMPTS` with default `10` and the `strictlyPositive(INTEGER)` parser, and a `newKafkaRollerBackOff()` method that returns a fresh `new BackOff(250, 2, maxAttempts, 64_000)` on each call.
 * The `KafkaReconciler` and `CaReconciler` constructors already read `config.getOperationTimeoutMs()`.
   They will also keep `config::newKafkaRollerBackOff` and pass it to `KafkaRoller` instead of `() -> new BackOff(250, 2, 10)`.
 * `KafkaRoller` is unchanged, and each pod's `RestartContext` still gets its own `BackOff`.
@@ -210,11 +155,11 @@ During a long roll that message is expected every minute, so the page will menti
 * `BackOffTest` covers:
   * the existing constructors producing the same delays as today, such as a total of 127,750 ms for `(250, 2, 10)`
   * a 64,000 ms maximum, with delays that double up to 64,000 ms and then stay there, and a total of 767,750 ms for 20 attempts
-  * no negative or overflowing delay with a maximum and 10,000 attempts
+  * a total of 137,438,952,895,750 ms for `Integer.MAX_VALUE` attempts with a 64,000 ms maximum, computed without looping over the attempts
 * `ClusterOperatorConfigTest` covers:
   * the default of `10` when the variable is absent or empty, and the value when it is set
-  * `1` and `20` accepted
-  * `0`, `-1`, `21`, a non-numeric value and a fractional value rejected with a message that names the variable and the allowed range
+  * `1` and `2147483647` accepted
+  * `0`, `-1`, `2147483648`, a non-numeric value and a fractional value rejected
   * two `BackOff` instances from one configuration advancing independently
 * The `KafkaReconciler` and `CaReconciler` tests build the roller from a configuration with a maximum of `3` attempts and one broker needing a restart.
   Two availability refusals followed by success restart it once on the third check, while three refusals fail with `UnforceableProblem` and leave it running.
@@ -230,7 +175,6 @@ Other users of `BackOff`, such as the Kafka Connect REST API client, keep their 
 
 Without the new variable, the roller keeps its current ten attempts and 127.75 seconds of total backoff delay per pod, because none of those backoff delays reaches the cap.
 The variable works with and without the post-restart delay.
-The maximum can be raised later without changing what existing values do.
 Downgrading to an operator without this change is safe even if the variable is still set, because `ClusterOperatorConfig.buildFromMap()` drops unknown variables before parsing them, as it does in 1.3.1.
 A failed ordinary roll still fails the reconciliation, while a failed manual roll still only logs a warning and lets the reconciliation continue. [Manual rolling updates](./070-dont-fail-reconciliation-in-manual-rolling-update.md)
 
@@ -239,18 +183,17 @@ A failed ordinary roll still fails the reconciliation, while a failed manual rol
 ### Exponential backoff without a cap
 
 An earlier revision kept the backoff delays doubling without a limit.
-In the simulation above, a roll of the reported cluster needs about as many attempts as with a cap, but the late backoff delays grow to more than two hours and the roll takes 161 minutes.
+Every extra attempt would then double the total backoff delay, so 17 attempts would give over 4.5 hours, and the last delays would keep a broker that is already safe to restart waiting for over two hours.
 
 ### A longer cap, such as 10 minutes
 
-A longer cap does not reduce the number of attempts needed in the simulation, and it roughly doubles the duration of the whole roll, from 35 to 72 minutes for nine brokers.
-For the whole roll the reconciliation keeps the lock.
+With a longer cap, a broker that has become safe to restart could wait up to 10 minutes for its next check while the reconciliation holds the lock, so rolls would take longer.
 
-### A higher maximum, such as 64 attempts
+### A fixed maximum number of attempts
 
-An earlier revision allowed up to 64 attempts, a total backoff delay per pod of almost an hour.
-A problem that makes every check of a pod fail would then hold the lock for about an hour before the reconciliation reports it.
-In the simulated cases above, 20 attempts are enough when the variable is combined with a 60-second post-restart delay.
+Earlier revisions limited the value to 64 and then to 20 attempts.
+The number of attempts a roll needs grows with the number of nodes a pod waits behind and with their catch-up time, which differ between clusters, so any fixed limit would be arbitrary.
+The cost of a high value is documented, and long rolls can be seen in the log and alerted on with the metric from proposal 145.
 
 ### Configuring the initial delay and multiplier
 
