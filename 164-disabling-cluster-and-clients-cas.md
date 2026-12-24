@@ -34,7 +34,7 @@ Managing the CAs and certificates is not free, even when they are not used:
 * CA management has historically been a source of serious bugs.
   Users who do not use the certificates should not be exposed to them.
 * The unused CA private keys are stored in Kubernetes Secrets.
-  They are sensitive credentials that need to be protected, although they have no purpose.
+  They serve no purpose today, but if they leak while unused and TLS is later enabled, they become exploitable.
 * Users are confused when they disable TLS and still see CAs and certificates in their namespace.
 
 Typical examples of users who do not need the Strimzi CAs are:
@@ -93,7 +93,7 @@ All other fields of the CA configuration (`validityDays`, `renewalDays`, `keySiz
 
 ### Validation
 
-At the beginning of every reconciliation, the Cluster Operator will validate that the disabled CAs are really not needed.
+At the beginning of every reconciliation, the Cluster Operator will validate that the disabled CAs are not needed by the current configuration, based on the conditions described below.
 This will be done together with the validation of the internal cluster security configuration.
 It will happen before the CAs are reconciled and before anything is deleted.
 If the validation fails, the reconciliation will fail with an `InvalidResourceException` and the error will be reported in the `.status` section of the `Kafka` resource.
