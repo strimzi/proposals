@@ -1,8 +1,23 @@
 # Use Eligible Leader Replicas in the KafkaRoller availability check
 
 This proposal suggests to take the Eligible Leader Replicas (ELR) from [KIP-966](https://cwiki.apache.org/confluence/display/KAFKA/KIP-966%3A+Eligible+Leader+Replicas) into account when the `KafkaRoller` decides whether a broker can be restarted.
-When ELR is enabled, a broker which is the last in-sync replica of a partition can be restarted without making the partition unavailable, as long as another replica is in the ELR.
-Today, the `KafkaRoller` never restarts such a broker, even when the broker itself is the cause of the problem.
+Today, the `KafkaRoller` never restarts a broker which is the last in-sync replica of a partition that is under `min.insync.replicas`, even when that broker is the cause of the problem.
+When ELR is enabled, restarting such a broker restores the availability of the partition instead of reducing it, as long as another replica is in the ELR.
+
+## Eligible Leader Replicas
+
+Without ELR, only replicas in the in-sync replicas (ISR) can be elected as the partition leader, unless unclean leader election is enabled.
+When the ISR shrinks to a single replica and that replica goes down, the partition stays offline until it comes back, even if other replicas have all the committed data.
+If that replica comes back with an incomplete log, for example after an unclean shutdown or a disk failure, it is still elected as the leader and the other replicas truncate their logs to match it, which loses committed data.
+
+KIP-966 changes this in two ways:
+
+- The high watermark, the offset marking the confirmed writes, only advances while the ISR has at least `min.insync.replicas` replicas.
+- Replicas removed from the ISR while it is below `min.insync.replicas` are added to the ELR instead of being forgotten.
+
+When the ISR becomes empty, the controller can elect the new leader from the ELR.
+
+Records above the high watermark, such as records written with `acks=1` while the ISR was too small, are not guaranteed to be on any ELR replica and can be lost when an ELR replica becomes the leader.
 
 ## Current situation
 
@@ -60,16 +75,19 @@ In `KafkaAvailability#wouldAffectAvailability`, the change would look roughly li
 private boolean wouldAffectAvailability(int broker, Map<String, Config> nameToConfig, TopicDescription td) {
   ...
       } else if (isr.size() < minIsr && contains(pi.replicas(), broker)) {
-          if (!hasEligibleLeaderReplica(pi, broker)) {
+          if (contains(isr, broker) && hasEligibleLeaderReplica(pi)) {
               LOGGER.warn("Under partition min ISR detected which has a eligible leader, restart is allowed");
+              ...
+          } else {
+              ...
+              return true;
           }
       }
-      
-      private boolean hasEligibleLeaderReplica(TopicPartitionInfo pi) {
-          return pi.elr() != null
-                  && pi.elr().stream().anyMatch(n -> !n.isEmpty());
-      }
   ...
+}
+
+private boolean hasEligibleLeaderReplica(TopicPartitionInfo pi) {
+  return pi.elr() != null && pi.elr().stream().anyMatch(n -> !n.isEmpty());
 }
 ```
 
@@ -86,7 +104,8 @@ There are no API changes.
 The `KafkaRoller` behavior changes only for clusters which have ELR enabled.
 For clusters without ELR, the availability check works the same way as today.
 
-All Kafka versions supported by Strimzi support the `DescribeTopicPartitions` API and the `eligible.leader.replicas.version` feature.
+Strimzi is already using the `DescribeTopicPartitions` API, no new API calls are needed for this proposal.
+ELR is only returned from the `DescribeTopicPartitions` API call if `metadata.version` is 4.0-IV1 or higher and the `eligible.leader.replicas.version` is enabled.
 
 Enabling ELR on existing clusters is not part of this proposal.
 Users can enable it using the `kafka-features.sh` tool.
@@ -94,4 +113,3 @@ Users can enable it using the `kafka-features.sh` tool.
 ## Considerations
 
 Maybe it makes sense to enable this by a feature flag, as maybe there are cases where this is not what the user wants.
-
